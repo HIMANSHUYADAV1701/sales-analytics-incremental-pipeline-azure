@@ -1,0 +1,14 @@
+{
+    "name": "ds_watermark_control",
+    "properties": {
+        "linkedServiceName": {
+            "referenceName": "ls_adls_gen2",
+            "type": "LinkedServiceReference"
+        },
+        "annotations": [],
+        "type": "DeltaLake",
+        "typeProperties": {
+            "folderPath": "control/pipeline_watermark"
+        }
+    }
+}

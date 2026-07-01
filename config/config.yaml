@@ -1,0 +1,66 @@
+# =============================================================================
+# config.yaml
+# Central configuration for the Sales Analytics Incremental Data Pipeline
+# Values here are non-secret. Credentials are resolved at runtime via
+# Azure Key Vault (see src/utils/config.py + adf/linkedService/ls_keyvault.json)
+# =============================================================================
+
+environment: "dev"   # dev | qa | prod
+
+storage:
+  storage_account: "adlssalesanalyticsdev"
+  container: "sales-lake"
+  bronze_path: "abfss://sales-lake@adlssalesanalyticsdev.dfs.core.windows.net/bronze/sales"
+  silver_path: "abfss://sales-lake@adlssalesanalyticsdev.dfs.core.windows.net/silver/sales"
+  gold_path: "abfss://sales-lake@adlssalesanalyticsdev.dfs.core.windows.net/gold/sales"
+  checkpoint_path: "abfss://sales-lake@adlssalesanalyticsdev.dfs.core.windows.net/_checkpoints"
+
+watermark:
+  # Delta table used as the system-of-record for incremental (CDC) state.
+  # Chosen over ADF pipeline variables / external DB so watermark state
+  # lives next to the data and benefits from ACID commits.
+  table_name: "control.pipeline_watermark"
+  table_path: "abfss://sales-lake@adlssalesanalyticsdev.dfs.core.windows.net/control/pipeline_watermark"
+  default_start_value: "1900-01-01T00:00:00.000Z"
+  watermark_column: "last_modified_utc"
+
+source:
+  system_name: "sales_oltp_sqlserver"
+  table: "dbo.SalesTransactions"
+  jdbc_secret_name: "sql-source-jdbc-conn-string"   # resolved via Key Vault
+
+tables:
+  bronze:
+    name: "bronze_sales_transactions"
+  silver:
+    fact: "silver_sales_transactions"
+    dim_customer: "silver_dim_customer"
+    dim_product: "silver_dim_product"
+  gold:
+    fact_sales: "gold_fact_sales"
+    dim_customer: "gold_dim_customer"
+    dim_product: "gold_dim_product"
+    agg_daily_sales: "gold_agg_daily_sales_by_region"
+
+spark:
+  shuffle_partitions: 200
+  broadcast_threshold_bytes: 104857600   # 100 MB -> spark.sql.autoBroadcastJoinThreshold
+  skew_salt_buckets: 12                  # salting factor for skewed join keys (e.g. hot customer/region)
+  aqe_enabled: true
+
+synapse:
+  workspace_name: "syn-sales-analytics-dev"
+  sql_pool: "salesanalyticspool"
+  staging_storage_container: "synapse-staging"
+  target_schema: "gold"
+
+key_vault:
+  name: "kv-sales-analytics-dev"
+  secrets:
+    jdbc_conn_string: "sql-source-jdbc-conn-string"
+    synapse_conn_string: "synapse-sql-conn-string"
+    adls_sas_or_sp: "adls-service-principal-secret"
+
+logging:
+  log_table: "control.pipeline_run_log"
+  level: "INFO"
