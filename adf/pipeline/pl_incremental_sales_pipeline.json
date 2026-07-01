@@ -1,0 +1,142 @@
+{
+    "name": "pl_incremental_sales_pipeline",
+    "properties": {
+        "description": "End-to-end incremental (watermark-based CDC) sales pipeline: Bronze -> Silver -> Gold -> Synapse. Triggered daily by tr_daily_schedule.",
+        "activities": [
+            {
+                "name": "Lookup_Last_Watermark",
+                "type": "Lookup",
+                "typeProperties": {
+                    "source": {
+                        "type": "DeltaSource"
+                    },
+                    "dataset": {
+                        "referenceName": "ds_watermark_control",
+                        "type": "DatasetReference"
+                    },
+                    "firstRowOnly": false
+                }
+            },
+            {
+                "name": "Set_RunId",
+                "type": "SetVariable",
+                "dependsOn": [
+                    { "activity": "Lookup_Last_Watermark", "dependencyConditions": ["Succeeded"] }
+                ],
+                "typeProperties": {
+                    "variableName": "run_id",
+                    "value": {
+                        "value": "@concat('adf-', pipeline().RunId)",
+                        "type": "Expression"
+                    }
+                }
+            },
+            {
+                "name": "Bronze_Ingest_CDC",
+                "type": "DatabricksNotebook",
+                "dependsOn": [
+                    { "activity": "Set_RunId", "dependencyConditions": ["Succeeded"] }
+                ],
+                "policy": {
+                    "timeout": "0.02:00:00",
+                    "retry": 2,
+                    "retryIntervalInSeconds": 60,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "typeProperties": {
+                    "notebookPath": "/Repos/prod/sales-analytics-incremental-pipeline/src/bronze/ingest_bronze",
+                    "baseParameters": {
+                        "run_id": {
+                            "value": "@variables('run_id')",
+                            "type": "Expression"
+                        },
+                        "env": "@pipeline().globalParameters.environment"
+                    }
+                },
+                "linkedServiceName": {
+                    "referenceName": "ls_databricks",
+                    "type": "LinkedServiceReference"
+                }
+            },
+            {
+                "name": "Silver_Transform",
+                "type": "DatabricksNotebook",
+                "dependsOn": [
+                    { "activity": "Bronze_Ingest_CDC", "dependencyConditions": ["Succeeded"] }
+                ],
+                "policy": {
+                    "timeout": "0.02:00:00",
+                    "retry": 1,
+                    "retryIntervalInSeconds": 60
+                },
+                "typeProperties": {
+                    "notebookPath": "/Repos/prod/sales-analytics-incremental-pipeline/src/silver/transform_silver",
+                    "baseParameters": {
+                        "run_id": {
+                            "value": "@variables('run_id')",
+                            "type": "Expression"
+                        },
+                        "processing_date": {
+                            "value": "@formatDateTime(utcNow(), 'yyyy-MM-dd')",
+                            "type": "Expression"
+                        }
+                    }
+                },
+                "linkedServiceName": {
+                    "referenceName": "ls_databricks",
+                    "type": "LinkedServiceReference"
+                }
+            },
+            {
+                "name": "Gold_Build_And_Publish",
+                "type": "DatabricksNotebook",
+                "dependsOn": [
+                    { "activity": "Silver_Transform", "dependencyConditions": ["Succeeded"] }
+                ],
+                "policy": {
+                    "timeout": "0.02:00:00",
+                    "retry": 1,
+                    "retryIntervalInSeconds": 60
+                },
+                "typeProperties": {
+                    "notebookPath": "/Repos/prod/sales-analytics-incremental-pipeline/src/gold/build_gold",
+                    "baseParameters": {
+                        "run_id": {
+                            "value": "@variables('run_id')",
+                            "type": "Expression"
+                        }
+                    }
+                },
+                "linkedServiceName": {
+                    "referenceName": "ls_databricks",
+                    "type": "LinkedServiceReference"
+                }
+            },
+            {
+                "name": "On_Failure_Send_Alert",
+                "type": "WebActivity",
+                "dependsOn": [
+                    { "activity": "Bronze_Ingest_CDC", "dependencyConditions": ["Failed"] },
+                    { "activity": "Silver_Transform", "dependencyConditions": ["Failed"] },
+                    { "activity": "Gold_Build_And_Publish", "dependencyConditions": ["Failed"] }
+                ],
+                "typeProperties": {
+                    "url": "@pipeline().globalParameters.alertWebhookUrl",
+                    "method": "POST",
+                    "body": {
+                        "pipeline": "pl_incremental_sales_pipeline",
+                        "runId": "@variables('run_id')",
+                        "status": "FAILED"
+                    }
+                }
+            }
+        ],
+        "variables": {
+            "run_id": {
+                "type": "String"
+            }
+        },
+        "annotations": ["medallion-architecture", "watermark-cdc", "sales-analytics"]
+    }
+}
